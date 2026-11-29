@@ -681,6 +681,16 @@ def test_inspect_flags_a_stop_that_hides_failed_paths(tmp_path):
     assert "1 task(s) failed" in inspect_run(tmp_path / "mislabelled")[0]["detail"]
 
 
+def test_inspect_flags_a_path_that_was_retried_and_still_failed(tmp_path):
+    """Report the kind, not just the count: a retry already happened."""
+    run = Run.init("retried", "produce a report", tmp_path)
+    run.update(lambda st: {**st, "stage": "P3", "tasks": {
+        "w": {"id": "w", "status": "failed", "attempts": 3, "error_kind": "rate_limit"}}})
+    findings = inspect_run(tmp_path / "retried")
+    assert [f["code"] for f in findings] == ["retry_exhausted"], findings
+    assert "3" in findings[0]["detail"] and "rate_limit" in findings[0]["detail"]
+
+
 def test_inspect_flags_a_review_bought_with_a_few_tokens(tmp_path):
     run, art = _run_with_artifact(tmp_path, "thin-inspect")
     review(run, [("w", art)], lambda role: _JudgeWithUsage(9), default_verifiers(), [])
@@ -789,3 +799,135 @@ def test_cli_provider_without_usage_does_not_invent_one(tmp_path):
     reply = CliProvider([sys.executable, str(script)]).complete("x")
     assert reply.ok, reply.error
     assert (reply.meta or {}).get("usage") is None
+
+# -- failure kind and retry --------------------------------------------------
+
+class _Flaky:
+    """Fails with a given message a number of times, then succeeds."""
+
+    name = "flaky"
+
+    def __init__(self, errors, then=None, ok=True):
+        self.errors = list(errors)
+        self.calls = 0
+        # A delivered artifact carries a ready report; without one the status
+        # would be `unverified` and the retry assertion would test the wrong rule.
+        self.then = then or ('结论\n{"state":"ready","ready":true}')
+        self.ok = ok
+
+    def complete(self, prompt, system="", timeout=900):
+        from enbanc.providers.base import Reply
+        self.calls += 1
+        if self.errors:
+            return Reply(text="", ok=False, error=self.errors.pop(0))
+        return Reply(text=self.then, ok=self.ok)
+
+
+def test_rate_limit_is_retried_and_the_run_still_delivers(tmp_path):
+    run = Run.init("retry", "x", tmp_path)
+    provider = _Flaky(["429 too many requests"])
+    slept = []
+    out = dispatch(run, [Task(id="w", prompt="x", out="a.md")], lambda role: provider,
+                   sleep=lambda s: slept.append(s))
+    assert out[0]["status"] == "done", out
+    assert out[0]["attempts"] == 2, out
+    assert out[0]["error_kind"] == "", "a retry that succeeded must not be filed as a failure"
+    assert len(slept) == 1, "backoff must actually wait between attempts"
+
+
+def test_bad_request_is_not_retried(tmp_path):
+    run = Run.init("nore", "x", tmp_path)
+    provider = _Flaky(["400 header non-ascii: subagent_type"])
+    out = dispatch(run, [Task(id="w", prompt="x", out="a.md")], lambda role: provider)
+    assert out[0]["status"] != "done", out
+    assert out[0]["attempts"] == 1, "a malformed request will fail the same way; retrying only pads the log"
+    assert out[0]["error_kind"] == "header_non_ascii", out
+
+
+def test_turn_budget_exhaustion_is_not_retried(tmp_path):
+    """A run that ran out of turns will run out again on the same budget."""
+    run = Run.init("budget", "x", tmp_path)
+    provider = _Flaky(["Max turns (12) exceeded"])
+    out = dispatch(run, [Task(id="w", prompt="x", out="a.md")], lambda role: provider)
+    assert out[0]["attempts"] == 1, out
+    assert out[0]["error_kind"] == "budget", out
+
+
+def test_unknown_wording_is_retried_only_once(tmp_path):
+    """An unfamiliar permanent error repeats verbatim; a transient one does not.
+
+    One extra try catches the transient case without paying for three identical
+    failures when the request itself is wrong.
+    """
+    run = Run.init("unknown1", "x", tmp_path)
+    provider = _Flaky(["参数错误: subagent_type 拼写不对"] * 5)
+    out = dispatch(run, [Task(id="w", prompt="x", out="a.md")], lambda role: provider,
+                   retries=5, sleep=lambda s: None)
+    assert provider.calls == 2, out
+    assert out[0]["error_kind"] == "unknown"
+    assert out[0]["error_kinds"] == ["unknown", "unknown"], out
+
+
+def test_provider_exception_becomes_a_recorded_failure(tmp_path):
+    """An adapter that raises must not leave the task looking busy forever."""
+    class _Explodes:
+        name = "explodes"
+
+        def complete(self, prompt, system="", timeout=900):
+            raise OSError("subprocess spawn failed")
+
+    run = Run.init("raises", "x", tmp_path)
+    out = dispatch(run, [Task(id="w", prompt="x", out="a.md")], lambda role: _Explodes(),
+                   sleep=lambda s: None)
+    assert out[0]["status"] != "running", out
+    # The raised message classifies as `unknown`, which earns exactly one retry.
+    assert out[0]["attempts"] == 2, out
+    record = json.loads((run.dir / "sub" / "w" / "out.json").read_text(encoding="utf-8"))
+    assert "subprocess spawn failed" in record["error"]
+
+
+def test_provider_returning_none_does_not_escape_the_guard(tmp_path):
+    """An adapter that returns nothing must still leave a record, not a live task."""
+    class _ReturnsNone:
+        name = "none"
+
+        def complete(self, prompt, system="", timeout=900):
+            return None
+
+    run = Run.init("none", "x", tmp_path)
+    out = dispatch(run, [Task(id="w", prompt="x", out="a.md")], lambda role: _ReturnsNone(),
+                   sleep=lambda s: None)
+    assert out[0]["status"] != "running", out
+    record = json.loads((run.dir / "sub" / "w" / "out.json").read_text(encoding="utf-8"))
+    assert "not a Reply" in record["error"], record
+
+
+def test_failed_with_no_message_is_unspecified_not_empty(tmp_path):
+    """`empty_output` means success with nothing in it; a silent failure is not that."""
+    class _Silent:
+        name = "silent"
+
+        def complete(self, prompt, system="", timeout=900):
+            from enbanc.providers.base import Reply
+            return Reply(text="", ok=False, error="")
+
+    run = Run.init("silent", "x", tmp_path)
+    out = dispatch(run, [Task(id="w", prompt="x", out="a.md")], lambda role: _Silent())
+    assert out[0]["error_kind"] == "unspecified", out
+
+
+def test_zero_backoff_is_a_zero_wait_not_a_crash():
+    from enbanc.errors import backoff_seconds
+    assert backoff_seconds(1, base=0) == 0.0
+    assert backoff_seconds(3, base=-1) == 0.0
+    assert backoff_seconds(2, base=2.0) == 4.0
+
+
+def test_retries_stop_at_the_limit_and_record_attempts(tmp_path):
+    run = Run.init("exhaust", "x", tmp_path)
+    provider = _Flaky(["timeout after 900s"] * 5)
+    out = dispatch(run, [Task(id="w", prompt="x", out="a.md")], lambda role: provider,
+                   retries=2, sleep=lambda s: None)
+    assert out[0]["attempts"] == 3, "one try plus two retries"
+    assert out[0]["error_kind"] == "timeout"
+    assert provider.calls == 3

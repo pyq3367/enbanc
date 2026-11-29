@@ -20,6 +20,22 @@ from .state import Run
 from .verifiers import default_verifiers
 
 
+def _non_negative_float(text: str) -> float:
+    """A negative backoff turns into time.sleep(-1) and leaves the task running."""
+    value = float(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be >= 0")
+    return value
+
+
+def _retry_count(text: str) -> int:
+    """Bound the retries: each one is a billed call and an exponential wait."""
+    value = int(text)
+    if value < 0 or value > 10:
+        raise argparse.ArgumentTypeError("must be between 0 and 10")
+    return value
+
+
 def _root(args) -> Path:
     return Path(args.root or os.environ.get("ENBANC_ROOT", "runs"))
 
@@ -153,7 +169,8 @@ def cmd_dispatch(a):
     spec = json.loads(Path(a.tasks).read_text(encoding="utf-8"))
     tasks = [Task(**{k: v for k, v in t.items() if k in Task.__dataclass_fields__}) for t in spec]
     results = dispatch(run, tasks, _factory(a), max_parallel=a.max_parallel,
-                       force=a.force, resume=a.resume)
+                       force=a.force, resume=a.resume, retries=a.retries,
+                       backoff_base=a.backoff_base)
     for r in results:
         print(f"  {r['id']:<14} {r['status']}")
     print(run.render())
@@ -351,6 +368,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-parallel", type=int, default=3)
     p.add_argument("--force", action="store_true")
     p.add_argument("--resume", action="store_true")
+    p.add_argument("--retries", type=_retry_count, default=2,
+                   help="extra attempts per task on a transient failure, 0-10 (default 2)")
+    p.add_argument("--backoff", type=_non_negative_float, default=2.0, dest="backoff_base",
+                   help="first retry waits this many seconds, then doubles (default 2)")
 
     p = sub.choices["review"]
     p.add_argument("--round", type=int)

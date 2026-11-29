@@ -63,3 +63,23 @@ def test_export_is_blocked_by_failed_check(tmp_path):
     with patch.object(PUB, "REPO", tmp_path), patch.object(PUB, "cmd_check", return_value=1):
         assert PUB.cmd_export_skill(SimpleNamespace()) == 1
     assert not (tmp_path / "dist").exists()
+
+def test_package_version_matches_pyproject():
+    """Three places must agree: pyproject, SKILL.md, CHANGELOG. And the code.
+
+    `__version__` is the one that silently drifted to 0.1.0 while the project
+    read 0.2.3, because no test looked at it.
+    """
+    import enbanc
+    import re
+
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    declared = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.M).group(1)
+    assert enbanc.__version__ == declared, (enbanc.__version__, declared)
+
+    skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+    skill_version = re.search(r'^version:\s*([0-9][^\s]*)', skill, re.M).group(1)
+    assert skill_version == declared, (skill_version, declared)
+
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert f"## {declared} " in changelog or f"## {declared} —" in changelog, declared

@@ -133,6 +133,8 @@ enbanc --root runs stage --run-id demo --set P5 --allow-solo --reason "single-ar
 
 Files are saved under `runs/demo/`. The last step can close the run normally only if the review returns `pass`. If it returns `revise`, you need to address the findings first. The demo has a single producer, so entering `P5` trips the quantity gate — fewer than two tasks is refused by default — which is why the last step carries a waiver. A run with more than one task does not need it.
 
+Dispatch retries a transient failure twice by default — rate limits, timeouts, dropped connections — waiting 2 seconds and then doubling. Credentials, bad arguments and missing targets are not retried, because a second attempt fails the same way. A failure in wording we cannot classify gets exactly one more try: a transient fault often arrives unlabelled, while a permanent one repeats word for word. Use `--retries` (0–10) / `--backoff` to change either. Every failure records `error_kind`, `error_kinds` and `attempts` in `out.json`: read the kind before deciding between a rerun and a fix.
+
 ## Connecting your own models
 
 It currently provides mock and CLI adapters and is not tied to one model service. The CLI adapter passes prompts as command arguments and reads standard output. If your service uses HTTP, you can also write an adapter using the provider interface.

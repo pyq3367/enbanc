@@ -108,6 +108,18 @@ def inspect_run(run_dir: Path, stall_min: float = DEFAULT_STALL_MIN,
         findings.append({"code": "zero_sub", "run": run_dir.name,
                          "detail": f"cursor at {stage} with no task ever dispatched"})
 
+    # Retried and still failed. The retry already happened, so the useful signal
+    # is not "failed" but "this kind keeps failing" — someone has to change the
+    # budget, the credentials or the request before another attempt is worth it.
+    for task_id, task in tasks.items():
+        if not isinstance(task, dict):
+            continue
+        attempts = task.get("attempts") or 0
+        if isinstance(attempts, int) and attempts > 1 and task.get("status") in ("failed", "timeout"):
+            kind = task.get("error_kind") or "unclassified"
+            findings.append({"code": "retry_exhausted", "run": run_dir.name,
+                             "detail": f"{task_id} failed {attempts} attempts ({kind})"})
+
     # A waiver whose reason means "the dispatch has not happened yet" is the
     # gate being talked past. It stays a finding even though the field exists,
     # because the field is the only thing the gate accepted.

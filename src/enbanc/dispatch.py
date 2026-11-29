@@ -22,7 +22,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .providers.base import ProviderFactory
+from .errors import backoff_seconds, classify_error, is_retryable
+from .providers.base import ProviderFactory, Reply
 from .state import Run, extract_tail_json, normalize_report, report_to_status
 
 KINDS = ("doc", "page", "deck", "code")
@@ -132,7 +133,15 @@ def _isolate(tasks: list[Task]) -> None:
 
 
 def dispatch(run: Run, tasks: list[Task], factory: ProviderFactory, max_parallel: int = 3,
-             force: bool = False, resume: bool = False) -> list[dict]:
+             force: bool = False, resume: bool = False, retries: int = 2,
+             backoff_base: float = 2.0, sleep=time.sleep) -> list[dict]:
+    """Run the tasks. ``retries`` counts extra attempts per task, not extra tasks.
+
+    A transient failure (rate limit, timeout, dropped connection) is retried
+    with exponential backoff; a wrong request is not, because it fails the same
+    way and the log only grows. The kind is recorded either way, so the reason
+    survives in ``out.json`` instead of collapsing into one word.
+    """
     _isolate(tasks)
 
     q = run.queue()
@@ -188,8 +197,35 @@ def dispatch(run: Run, tasks: list[Task], factory: ProviderFactory, max_parallel
         record(t, "running", pid=None)
 
         provider = factory(t.role)
-        reply = provider.complete(t.prompt)
+        reply = None
+        attempts = 0
+        kinds: list[str] = []
+        while True:
+            attempts += 1
+            try:
+                reply = provider.complete(t.prompt)
+                if not isinstance(reply, Reply):
+                    # An adapter that returns None (or a dict) would raise on the
+                    # next attribute access — outside the guard, leaving the task
+                    # running with no record. Treat it as a failed reply instead.
+                    reply = Reply(text="", ok=False,
+                                  error=f"provider returned {type(reply).__name__}, not a Reply")
+            except Exception as exc:
+                # A third-party adapter can raise anything. Letting it escape
+                # leaves the task marked running with no out.json — the one
+                # failure path that would bypass retry while looking like work
+                # still in progress.
+                reply = Reply(text="", ok=False, error=f"{type(exc).__name__}: {exc}")
+            if reply.ok and reply.text:
+                break
+            kinds.append(classify_error(reply.error, ok=reply.ok))
+            if not is_retryable(kinds[-1], attempts) or attempts > retries:
+                break
+            sleep(backoff_seconds(attempts, base=backoff_base))
         elapsed = round(time.time() - started, 1)
+        # A retry that succeeded is not a failure: the last attempt decides.
+        succeeded = bool(reply.ok and reply.text)
+        error_kind = "" if succeeded else (kinds[-1] if kinds else "")
 
         if reply.ok and reply.text:
             out_path.write_text(reply.text, encoding="utf-8", newline="")
@@ -201,14 +237,19 @@ def dispatch(run: Run, tasks: list[Task], factory: ProviderFactory, max_parallel
             "report": report,
             "provider": reply.name if hasattr(reply, "name") else getattr(provider, "name", ""),
             "error": reply.error,
+            "error_kind": error_kind,
+            "error_kinds": kinds,
+            "attempts": attempts,
             "elapsed": elapsed,
         }
         (task_dir / "out.json").write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
 
         record(t, status, elapsed=elapsed, artifact=str(out_path.relative_to(run.dir)),
-               report=report, error=reply.error)
+               report=report, error=reply.error, error_kind=error_kind, attempts=attempts)
         item = {"id": t.id, "status": status, "elapsed": elapsed,
-                "artifact": str(out_path), "report": report}
+                "artifact": str(out_path), "report": report,
+                "error_kind": error_kind, "error_kinds": kinds,
+                "attempts": attempts}
         with lock:
             results.append(item)
         return item

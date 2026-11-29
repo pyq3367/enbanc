@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.2.4 — 2026-11-29
+
+A failed path used to be one word. Five ways of failing looked identical in the
+ledger, so the only available response was to try again — which is the wrong
+answer three times out of five. This release names the failure, retries only the
+kinds that can succeed on a second attempt, and stops a retry from hiding the
+reason it was needed.
+
+### Added
+
+- **`enbanc.errors`** — one classifier over the only portable evidence a
+  provider gives us, the message text. Retried freely: `rate_limit`, `timeout`,
+  `network`. Retried once: `unknown`. Not retried: `auth`, `not_found`,
+  `bad_request`, `header_non_ascii`, `empty_output`, `budget`, `unspecified`.
+  `backoff_seconds()` is exponential and capped.
+- **`--retries N` (default 2) and `--backoff SECONDS` (default 2.0) on
+  `enbanc dispatch`.** Each task is retried only on a transient kind. A wrong
+  request is not retried, because it fails the same way and the log only grows.
+- **`retry_exhausted` in `enbanc inspect`.** A path that was retried and still
+  failed now reports the count and the kind, so the next step is "change the
+  budget or the credentials" rather than "run it again".
+- `out.json` and the task ledger record `error_kind` and `attempts`. A retry
+  that succeeded is not filed as a failure: the last attempt decides, while
+  `attempts > 1` still shows the path was retried.
+
+### Why `header_non_ascii` gets its own kind
+
+A dispatch whose identifier is not ASCII fails at the transport with a message
+that mentions a header, not the caller's argument. It looks like an outage and
+invites a retry loop. Naming it points at the real fix — use an ASCII
+identifier — which is exactly what one deployment needed after five parallel
+paths failed this way in a single run.
+
+### Fixed
+
+- A retry now waits between attempts instead of hammering the endpoint; the
+  sleep is injectable so the test suite does not actually sleep.
+- **An unfamiliar failure is retried once, not to the limit.** A transient fault
+  often arrives in wording we do not recognise, but a permanent one repeats
+  verbatim; three identical failures only pad the bill.
+- **A silent failure is `unspecified`, not `empty_output`.** The latter now means
+  exactly one thing — success with nothing in it — because the two facts lead to
+  different next steps.
+- **An adapter that raises no longer leaves the task busy forever.** The
+  exception becomes a failed reply, so it is classified, retried where sensible,
+  and written to `out.json`; previously it escaped and the task stayed `running`
+  with no artifact.
+- `--backoff` rejects a negative value and `--retries` is bounded to 0–10: a
+  negative wait turned into `time.sleep(-1)`, which killed the worker thread
+  while the task still read as running.
+- `error_kinds` records every failed attempt, so the reason for a retry that
+  eventually succeeded is not lost when `error_kind` is cleared.
+
 ## 0.2.3 — 2026-11-25
 
 A close that names the wrong cause is worse than no close: it cannot be audited
