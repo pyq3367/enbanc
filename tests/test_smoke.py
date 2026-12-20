@@ -931,3 +931,94 @@ def test_retries_stop_at_the_limit_and_record_attempts(tmp_path):
     assert out[0]["attempts"] == 3, "one try plus two retries"
     assert out[0]["error_kind"] == "timeout"
     assert provider.calls == 3
+
+
+# -- escalation signal, process records, native artifacts (0.2.6) -------------
+
+class _AlwaysRevise:
+    """A judge that fails the artifact with one concrete finding, every round."""
+
+    name = "judge-same"
+
+    def complete(self, prompt, system="", timeout=900):
+        from enbanc.providers.base import Reply
+        return Reply(text='{"verdict":"revise","issues":[{"type":"missing",'
+                          '"where":"a.md:1","detail":"the summary is missing",'
+                          '"severity":"medium","evidence":"a.md:1"}]}',
+                     meta={"usage": {"completion_tokens": 240}})
+
+
+def test_same_judge_second_failure_sets_escalation_due(tmp_path):
+    """A rule with no state signal gets ignored: rounds 2..N went to the same judge."""
+    run, art = _run_with_artifact(tmp_path, "due")
+    first = review(run, [("w", art)], lambda role: _AlwaysRevise(), default_verifiers(), [],
+                   round_no=1)
+    assert first["verdict"] != "pass" and first["escalation_due"] is False
+    run = Run.load("due", tmp_path)
+
+    second = review(run, [("w", art)], lambda role: _AlwaysRevise(), default_verifiers(), [],
+                    round_no=2)
+    assert second["verdict"] != "pass" and second["escalation_due"] is True
+    run = Run.load("due", tmp_path)
+    assert "escalation due" in run.render()
+    assert "no_escalation" in [f["code"] for f in inspect_run(run.dir)]
+
+    escalate(run, [{"name": "judge-same"}, {"name": "judge-stronger"}])
+    assert Run.load("due", tmp_path).escalation_due()["due"] is False
+    assert "no_escalation" not in [f["code"] for f in inspect_run(run.dir)]
+
+
+def test_verifier_skips_process_records_and_binary_artifacts(tmp_path):
+    """A review input labelled as a deliverable, or a PNG read as text, is noise."""
+    from enbanc.verifiers.base import is_binary_artifact, is_process_artifact
+
+    assert is_process_artifact("review-input-r2.md")
+    assert is_process_artifact("runs/x/review-r1.log")
+    assert is_process_artifact("route-r1.json") and is_process_artifact("state.json")
+    assert not is_process_artifact("report.md")
+    assert is_binary_artifact("preview.png") and not is_binary_artifact("notes.md")
+
+    run = Run.init("skip", "produce a report", tmp_path)
+    rp = run.dir / "review-input-r2.md"
+    rp.write_text("XxX\n\nplaceholder in a process input, no audit structure\n", encoding="utf-8")
+    png = run.dir / "preview.png"
+    png.write_bytes(b"\x89PNG\r\n\x1a\nXxX\x00")
+    rec = review(run, [("w", rp), ("w", png)], lambda role: _JudgeWithUsage(240),
+                 default_verifiers(), [])
+    assert rec["counts"]["mechanical"] == 0, rec["counts"]
+
+
+def test_mandate_exempts_process_records_by_default(tmp_path):
+    """A run's own state, review and route files are records, not deliverables."""
+    run = Run.init("m3", "x", tmp_path)
+    data = Mandate(run).init(allow=["src/**"], cwd=str(tmp_path))
+    assert "review-*" in data["record_paths"]
+    res = Mandate(Run.load("m3", tmp_path)).check([
+        "runs/m3/state.json", "runs/m3/queue.json", "runs/m3/mandate.json",
+        "runs/m3/review-r1.json", "runs/m3/review-r1.log", "runs/m3/review-input-r2.md",
+        "route-r1.md", "runs/m3/progress.txt", "src/a.py", "runs/m3/out.jsonl",
+    ])
+    assert res["ok"], res["violations"]
+    outside = Mandate(Run.load("m3", tmp_path)).check(["runs/m3/deliverable.md"])
+    assert [v["path"] for v in outside["violations"]] == ["runs/m3/deliverable.md"]
+
+
+def test_native_artifact_newer_than_review_derives_as_review(tmp_path):
+    """Only dispatch wrote sub/<id>/out.json; native deliveries never derived review."""
+    import os as _os
+
+    run = Run.init("native-due", "produce a report", tmp_path)
+    art = run.dir / "sub" / "writer-n" / "report.md"
+    art.parent.mkdir(parents=True)
+    art.write_text("# Report\n\n## One\n\ncontent\n", encoding="utf-8")
+    run.register_sub("writer-n", "done", model="some-model",
+                     artifact="sub/writer-n/report.md")
+    loaded = Run.load("native-due", tmp_path)
+    assert loaded.derive() == "review"
+
+    review_file = run.dir / "review-r1.json"
+    review_file.write_text('{"round": 1, "verdict": "revise", "issues": []}', encoding="utf-8")
+    now = time.time()
+    _os.utime(art, (now - 100, now - 100))
+    _os.utime(review_file, (now, now))
+    assert Run.load("native-due", tmp_path).derive() != "review"

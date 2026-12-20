@@ -37,6 +37,12 @@ A verifier reports. The moment it repairs, it becomes a producer, and then it
 needs its own verifier. This is the recursion that makes review pipelines
 unreliable.
 
+A verifier checks **deliverables**, not run bookkeeping. State, queue, review
+and route records (`state.json`, `review-*`, `route-*`, logs) and binary
+formats (PNG, PDF, Office files) are skipped before any text verifier runs;
+they stay in the review payload so the judge can still read them. Checking a
+review input as if it were the artifact produces findings about the tool.
+
 **3. Be reproducible.**
 Same input, same findings. No network calls, no clock, no randomness. A finding
 you cannot reproduce is an opinion wearing a lab coat.

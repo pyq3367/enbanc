@@ -43,7 +43,7 @@ enbanc --root runs stage --run-id r1 --set P5 --allow-solo --reason "single-arti
 enbanc --root runs inspect
 ```
 
-`inspect` 只读巡检 `runs/` 下的全部 run，发现异常时退出码为 10，不改任何状态。
+`inspect` 只读巡检 `runs/` 下的全部 run，发现异常时退出码为 10，不改任何状态。除零任务、短评审、僵死任务外，还会报同一位评审连续多轮未过却未升档的 `no_escalation`（此时下一轮先 `escalate` 换评审，不要原地复评）；全部 code 见 `docs/reference/rules.md` §12。
 
 进入 `P2` 之后的阶段时，任务少于两条会被拒绝：工作从未拆开，就没人独立看过它。确实只有一条任务时用 `--allow-solo --reason "<原因>"` 显式豁免，理由会留在记录里，也应写进交付说明的降级栏。上面的示例只有一个产出方，所以带了豁免参数。
 

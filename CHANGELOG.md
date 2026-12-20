@@ -1,5 +1,79 @@
 # Changelog
 
+## 0.2.6 — 2026-12-20
+
+A rule that is written in the guide but never shows up in the run state is a
+rule that gets skipped. Review rounds went back to the judge that had just
+failed the artifact, runs whose input was a review packet were mechanically
+checked as if the packet were the deliverable, a run's own review logs were
+reported as out-of-scope changes, and a delivery registered through the host's
+own sub-agent never derived as waiting for review. This release gives each of
+those a signal on disk.
+
+### Added
+
+- **`escalation_due` on every non-pass review.** When the same judge name
+  carries two or more consecutive non-pass rounds and no escalation was
+  recorded at or after the previous round, the review record says
+  `escalation_due: true`. `render` appends `escalation due (same judge N
+  rounds)`, and `review` prints the next command instead of leaving it to
+  memory. An `escalate` call buys the new judge one round before the signal
+  returns.
+- **`no_escalation` in `inspect`.** The read-only inspector alarms when a run
+  is still not passing after the same judge failed it for two consecutive
+  rounds without an escalation in between. Exit code stays 10 with the rest.
+- **`record_paths` in `mandate`.** The run's own bookkeeping — `state.json`,
+  `queue.json`, `mandate.json`, `progress.txt`, `*.log`, `*.jsonl`, `review-*`,
+  `route-*` — is excused by default when checking changed paths, matched on
+  basename or full path. `enbanc mandate init --record <pattern>` adds more.
+  Deliverables are still governed by the allow list.
+- **Verifiers skip process records and binary outputs.** `is_process_artifact`
+  and `is_binary_artifact` in `verifiers.base` keep state/review/route files
+  and formats such as PNG or PDF out of text checks; they remain in the review
+  payload so the judge can still read them.
+
+### Fixed
+
+- **A delivery registered through `sub` now derives as `review` when it is
+  newer than the last review.** The old check only looked at
+  `sub/<id>/out.json`, which only `dispatch` writes, so a native sub-agent's
+  finished artifact left the run looking idle with unreviewed work on disk.
+  Every non-empty task artifact now counts, alongside `out.json`.
+- `review` no longer hands run bookkeeping to a verifier because a task's
+  `artifact` points at it; a review input or preview image is checked as what
+  it is, not as a document.
+
+### Documentation
+
+- `SKILL.md`: model selection now notes that a host's tool schema may not
+  accept a model parameter at all (do not pass it; say "inherits the main
+  session model"); sub-agent type identifiers default to ASCII unless the
+  current host is verified to accept a Chinese name, in which case one batch
+  and its receipt stay consistent; verifiers cover deliverables, not process
+  records or binaries; a second failing round from the same judge must
+  escalate; superseded runs are closed with `abandon`; `no_escalation` added
+  to the inspector table.
+- `docs/reference/rules.md` (§5, §6, §12), `docs/003-operations.md` and
+  `docs/002-verifiers.md` updated to match.
+
+### Tests
+
+- 119 → 123: same-judge second round sets `escalation_due` and inspects as
+  `no_escalation` (and clears after `escalate`); process records and binary
+  artifacts produce zero mechanical findings; default mandate record patterns
+  excuse bookkeeping and still flag a deliverable; a native artifact newer
+  than its review derives as `review`.
+
+### Why
+
+Every item above came from a run reviewed after delivery, not from a bug
+report: a reviewer asked the same model six and thirteen times in a row; a
+packet named `review-input-r2.md` was reported as "missing conclusion" by the
+deterministic check; a PNG was read as text and produced a "placeholder"
+finding; its own `review-r1.log` was reported as an out-of-scope change. Each
+was fixed at the signal rather than in prose, because prose had already said
+the right thing.
+
 ## 0.2.4 — 2026-11-29
 
 A failed path used to be one word. Five ways of failing looked identical in the

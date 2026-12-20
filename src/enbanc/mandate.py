@@ -18,6 +18,17 @@ from pathlib import Path
 
 from .state import Run, atomic_write
 
+# Process records are written by enbanc itself (or by the orchestrating
+# session) and are not deliverables. Without this default an audit run whose
+# working directory is its own run directory reports its own review log,
+# review input and route notes as out-of-scope changes every round
+# (2026-12-20). Patterns are matched against the basename or the full path;
+# the allow list still governs deliverables.
+DEFAULT_RECORD_PATTERNS = (
+    "state.json", "queue.json", "mandate.json", "progress.txt",
+    "*.log", "*.jsonl", "review-*", "route-*",
+)
+
 
 def _norm(p: str) -> str:
     return str(p or "").replace("\\", "/").strip().lstrip("./")
@@ -67,13 +78,18 @@ class Mandate:
         atomic_write(self.path, json.dumps(data, ensure_ascii=False, indent=1))
 
     def init(self, allow: list[str] | None = None, deny: list[str] | None = None,
-             acceptance: list[str] | None = None, cwd: str | None = None) -> dict:
+             acceptance: list[str] | None = None, cwd: str | None = None,
+             record_paths: list[str] | None = None) -> dict:
         cur = self.load() or {}
+        records = cur.get("record_paths") or list(DEFAULT_RECORD_PATTERNS)
+        if record_paths:
+            records = list(dict.fromkeys([*records, *(str(x) for x in record_paths if str(x).strip())]))
         data = {
             "version": int(cur.get("version", 0)) + 1,
             "cwd": _norm(cwd or cur.get("cwd") or "."),
             "allow_paths": list(dict.fromkeys([*(cur.get("allow_paths") or []), *(allow or [])])),
             "deny_paths": list(dict.fromkeys([*(cur.get("deny_paths") or []), *(deny or [])])),
+            "record_paths": records,
             "acceptance": acceptance or cur.get("acceptance") or [],
             "created": cur.get("created") or time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
@@ -96,9 +112,16 @@ class Mandate:
 
         allow = [_norm(x) for x in (m.get("allow_paths") or []) if _norm(x)]
         deny = [_norm(x) for x in (m.get("deny_paths") or []) if _norm(x)]
+        records = [_norm(x) for x in (m.get("record_paths") or DEFAULT_RECORD_PATTERNS) if _norm(x)]
+
+        def is_record(path: str) -> bool:
+            name = _norm(path).rsplit("/", 1)[-1]
+            return any(matches(path, r) or fnmatch.fnmatch(name, r) for r in records)
 
         violations = []
         for p in changed:
+            if is_record(p):
+                continue
             hit = next((d for d in deny if matches(p, d)), None)
             if hit:
                 violations.append({"path": p, "reason": f"matches deny rule {hit}"})
@@ -106,5 +129,5 @@ class Mandate:
                 violations.append({"path": p, "reason": "outside the allowed scope"})
 
         return {"ok": not violations, "source": source, "checked": len(changed),
-                "allow": allow, "deny": deny, "violations": violations,
-                "version": m.get("version")}
+                "allow": allow, "deny": deny, "record_paths": records,
+                "violations": violations, "version": m.get("version")}

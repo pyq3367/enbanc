@@ -194,6 +194,9 @@ def cmd_review(a):
     print(f"round {record['round']}: {record['verdict']} ({len(record['issues'])} findings)")
     for i in record["issues"]:
         print(f"  [{i['severity']}/{i['type']}] {i['where']}: {i['detail'][:90]}")
+    if record.get("escalation_due"):
+        print("⚠ escalation due: the same judge failed again — run `enbanc escalate` "
+              "before reviewing this artifact with it once more")
     print(run.render())
     return 0 if record["verdict"] == "pass" else 1
 
@@ -210,7 +213,8 @@ def cmd_mandate(a):
     run = Run.load(a.run_id, _root(a))
     m = Mandate(run)
     if a.action == "init":
-        data = m.init(allow=a.allow, deny=a.deny, acceptance=a.acceptance, cwd=a.cwd)
+        data = m.init(allow=a.allow, deny=a.deny, acceptance=a.acceptance, cwd=a.cwd,
+                      record_paths=getattr(a, "record_paths", None))
         print(json.dumps(data, ensure_ascii=False, indent=1))
         return 0
     if a.action == "check":
@@ -346,7 +350,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p = add("inspect", cmd_inspect,
             help="read-only sweep of every run: no_state, stalled, zero_sub, thin_review, "
-                 "zombie, bogus_waiver, mislabeled_stop")
+                 "zombie, bogus_waiver, mislabeled_stop, retry_exhausted, no_escalation")
     p.add_argument("--stall-min", type=float, default=DEFAULT_STALL_MIN,
                    help="minutes parked at P0/P1 before a run counts as stalled")
     p.add_argument("--thin-tokens", type=int, default=DEFAULT_THIN_TOKENS,
@@ -389,6 +393,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=["init", "check", "show"])
     p.add_argument("--allow", action="append")
     p.add_argument("--deny", action="append")
+    p.add_argument("--record", action="append", dest="record_paths",
+                   help="extra process-record pattern (matched on basename or full path); "
+                        "defaults cover state/queue/mandate/progress, *.log, *.jsonl, review-*, route-*")
     p.add_argument("--acceptance", action="append")
     p.add_argument("--cwd")
     p.add_argument("--changed-file")

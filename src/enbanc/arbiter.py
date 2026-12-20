@@ -16,8 +16,8 @@ import time
 from pathlib import Path
 
 from .providers.base import ProviderFactory
-from .state import Run, extract_tail_json
-from .verifiers.base import Finding
+from .state import Run, escalation_due as compute_escalation_due, extract_tail_json
+from .verifiers.base import Finding, is_binary_artifact, is_process_artifact
 
 JUDGE_SYSTEM = """You are an independent reviewer. You did not produce this work.
 
@@ -98,6 +98,12 @@ def review(run: Run, entries: list[tuple[str, Path]], factory: ProviderFactory,
     entries = present
 
     for task_id, path in entries:
+        # Run bookkeeping (state/reviews/routes) and binary files are not text
+        # artifacts. Checking them as if they were produces findings about the
+        # tool rather than the work (2026-12-20; self-run evidence kept in
+        # CHANGELOG). They stay in the payload so the judge can still read them.
+        if is_process_artifact(path) or is_binary_artifact(path):
+            continue
         task = (run.state.get("tasks") or {}).get(task_id) or {}
         name = task.get("verifier") or task.get("kind") or "document"
         verifier = verifiers.get(name) or verifiers.get("document")
@@ -175,6 +181,12 @@ def review(run: Run, entries: list[tuple[str, Path]], factory: ProviderFactory,
         },
         "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
     }
+    # Escalation signal (2026-12-20): a non-pass round handed back to the same
+    # judge as the previous round. Recorded on the review so callers can print
+    # it and the inspector can alarm without re-deriving.
+    record["escalation_due"] = bool(
+        final != "pass" and round_no >= 2 and compute_escalation_due(
+            {**run.state, "reviews": [*(run.state.get("reviews") or []), record]})["due"])
     (run.dir / f"review-r{round_no}.json").write_text(
         json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
 

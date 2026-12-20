@@ -26,7 +26,7 @@ import re
 import time
 from pathlib import Path
 
-from .state import SOLO_GATED
+from .state import SOLO_GATED, escalation_due
 
 # A run parked at intake or planning is abandoned work, not work in progress.
 # Later stages can legitimately sit still while a person reads the output.
@@ -146,6 +146,15 @@ def inspect_run(run_dir: Path, stall_min: float = DEFAULT_STALL_MIN,
                 why.append("no review exists")
             findings.append({"code": "mislabeled_stop", "run": run_dir.name,
                              "detail": "recorded as a user stop while " + " and ".join(why)})
+
+    # The same judge failed again, and nothing escalated it. A rule written in
+    # the docs with no state signal gets ignored: rounds 2, 3 and beyond went
+    # back to the same judge until the run stopped converging (2026-12-20).
+    due = escalation_due(state)
+    if due["due"]:
+        findings.append({"code": "no_escalation", "run": run_dir.name,
+                         "detail": f"round {due['round']} still not pass; judge "
+                                   f"{due['judge'] or '?'} kept for {due['streak']} consecutive rounds"})
 
     # A pass bought with a handful of tokens reviewed nothing.
     for review in state.get("reviews") or []:

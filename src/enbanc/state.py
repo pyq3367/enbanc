@@ -220,6 +220,43 @@ def report_to_status(report: dict | None, result_text: str | None, has_error: bo
     return "failed"
 
 
+def escalation_due(state: dict) -> dict:
+    """Whether the next round still points at a judge that already failed twice.
+
+    Derived from reviews alone so a run left by another process can be judged
+    as-is. `due` means: the last verdict is not pass, the same judge name has
+    carried at least two consecutive non-pass rounds, and no escalation was
+    recorded at or after the previous round (an escalation buys the new judge
+    one round before the signal returns).
+    """
+    reviews = [r for r in (state.get("reviews") or []) if isinstance(r, dict)]
+    if not reviews:
+        return {"due": False, "round": 0, "judge": "", "streak": 0}
+    try:
+        rounds = sorted({int(r.get("round") or 0) for r in reviews})
+    except (TypeError, ValueError):
+        return {"due": False, "round": 0, "judge": "", "streak": 0}
+    last_round = rounds[-1]
+    last = [r for r in reviews if int(r.get("round") or 0) == last_round][-1]
+    judge = str(last.get("judge") or "")
+    if last.get("verdict") == "pass":
+        return {"due": False, "round": last_round, "judge": judge, "streak": 0}
+    streak = 1
+    for rd in reversed(rounds[:-1]):
+        one = [r for r in reviews if int(r.get("round") or 0) == rd][-1]
+        if one.get("verdict") == "pass" or str(one.get("judge") or "") != judge:
+            break
+        streak += 1
+    due = last_round >= 2 and streak >= 2
+    if due and len(rounds) >= 2:
+        prev_round = rounds[-2]
+        escalated = [int(e.get("round") or 0) for e in (state.get("escalations") or [])
+                     if isinstance(e, dict)]
+        if any(rd >= prev_round for rd in escalated):
+            due = False
+    return {"due": bool(due), "round": last_round, "judge": judge, "streak": streak}
+
+
 # ---------------------------------------------------------------- run
 
 
@@ -394,8 +431,27 @@ class Run:
         return (time.time() - started) > float(task.get("timeout") or 900) * grace
 
     def _unreviewed(self) -> bool:
-        subs = list((self.dir / "sub").glob("*/out.json"))
-        if not subs:
+        """Artifacts exist newer than the latest review, whichever path wrote them.
+
+        Old implementation only globbed `sub/*/out.json`, which is written by
+        `enbanc dispatch` alone. A task registered through `sub` (the host's own
+        sub-agent tool) has an artifact path in state and no out.json, so its
+        delivery never derived as "review" — the run looked idle with unreviewed
+        work on disk (2026-12-20).
+        """
+        delivered: list[Path] = []
+        for task in (self.state.get("tasks") or {}).values():
+            rel = task.get("artifact") if isinstance(task, dict) else None
+            if not rel:
+                continue
+            p = self.dir / str(rel)
+            try:
+                if p.is_file() and p.stat().st_size > 0:
+                    delivered.append(p)
+            except OSError:
+                continue
+        delivered += list((self.dir / "sub").glob("*/out.json"))
+        if not delivered:
             return False
 
         def newest(paths: Iterable[Path]) -> float:
@@ -408,8 +464,18 @@ class Run:
             return ts
 
         reviewed = newest((self.dir).glob("review-r*.json"))
-        delivered = newest(subs)
-        return delivered > reviewed
+        delivered_ts = newest(delivered)
+        return delivered_ts > reviewed
+
+    def escalation_due(self) -> dict:
+        """Is the next round still pointed at a judge that already failed twice?
+
+        Escalation is the rule, but a rule with no signal is ignored: runs were
+        re-submitted to the same judge for many rounds (2026-12-20). An
+        escalation recorded after the previous round buys the new judge one
+        round; the signal only returns if the same name keeps failing after it.
+        """
+        return escalation_due(self.state)
 
     def artifacts_present(self) -> bool:
         """Is there at least one non-empty artifact on disk for this run?
@@ -757,12 +823,15 @@ class Run:
                 tail += f", {n} open"
         esc = len(st.get("escalations") or [])
         solo = " | solo-waiver" if st.get("solo_waiver") else ""
+        due = self.escalation_due()
+        due_txt = (f" | escalation due (same judge {due['streak']} rounds)"
+                   if due["due"] else "")
         degraded = ""
         if st.get("outcome") == "degraded_delivery":
             degraded = " | degraded delivery (%d factor(s))" % len(st.get("outcome_degrade_factors") or [])
         elif st.get("outcome") == "accepted_with_residual":
             degraded = " | accepted with %d residual" % len(st.get("outcome_residual") or [])
-        return "[%s] %s | cursor %s | %s%s%s%s%s" % (
+        return "[%s] %s | cursor %s | %s%s%s%s%s%s" % (
             self.run_id,
             self.derive(),
             st.get("stage", "?"),
@@ -770,6 +839,7 @@ class Run:
             f" | escalations {esc}" if esc else "",
             solo,
             degraded,
+            due_txt,
             tail,
         )
 

@@ -14,7 +14,7 @@ from .mandate import Mandate
 from .route import route
 from .state import DERIVED, OUTCOMES, STAGES, Run, extract_tail_json, normalize_report
 
-__version__ = "0.2.4"
+__version__ = "0.2.6"
 
 __all__ = [
     "Run", "Task", "dispatch", "review", "escalate", "Mandate", "route",

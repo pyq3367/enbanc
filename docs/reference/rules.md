@@ -163,6 +163,11 @@ may add findings; it may never clear one.
 - A judge may be skipped for any reason (cost, availability, a known blind spot).
 - When the chain is exhausted the run becomes `needs_human`. The bar is never
   lowered to reach a conclusion.
+- The rule has a signal: a non-pass review that still names the same judge as
+  the previous round records `escalation_due: true`; `render` shows
+  `escalation due`, and `inspect` raises `no_escalation` when no escalation
+  happened at or after the previous round. Seeing either means the next round
+  changes the judge first.
 
 Why not "retry until pass": a judge that keeps producing fresh findings has
 reached its ceiling, not found new truth. Handing the same artifact to the same
@@ -176,6 +181,13 @@ A mandate bounds what a run may touch.
 
 - Empty `allow_paths` means **unrestricted**, never "nothing allowed".
 - A path matching `deny_paths` is a violation regardless of the allow list.
+- **Process records are not deliverables.** `record_paths` (defaults: `state.json`,
+  `queue.json`, `mandate.json`, `progress.txt`, `*.log`, `*.jsonl`, `review-*`,
+  `route-*`, matched on basename or full path) are excused before the allow
+  list is consulted. Without this, a run whose working directory is its own
+  run directory reports its own review logs and route notes as out-of-scope
+  every round. Add more with `--record <pattern>`; the allow list still
+  governs what counts as a deliverable.
 - Out-of-scope changes are detected mechanically (git, or an explicit change
   list). If neither is available the check reports `unavailable` — it does not
   guess.
@@ -278,8 +290,8 @@ and displaced by the next task. The inspector is a separate read-only pass
 — it runs once, reads the state once, prints, and exits. It modifies
 nothing.
 
-It alarms with exit code `10` when any of these hold. The first five are
-findings about a run; the sixth is the inspector's own fallback, so a broken
+It alarms with exit code `10` when any of these hold. All but the last are
+findings about a run; `bad_state` is the inspector's own fallback, so a broken
 state file is reported instead of silently disappearing from the sweep:
 
 | Code | Condition |
@@ -287,8 +299,12 @@ state file is reported instead of silently disappearing from the sweep:
 | `no_state` | a requirement file exists but no state file |
 | `stalled` | the cursor has sat at `P0`/`P1` past the stall threshold |
 | `zero_sub` | the cursor is past `P2` yet no task was ever dispatched, unless a waiver is recorded |
+| `retry_exhausted` | a task failed again after retries, with the failure kind recorded |
 | `thin_review` | any review round reported usage below the threshold |
 | `zombie` | a task is marked `running` past 1.5× its own timeout |
+| `bogus_waiver` | a solo waiver's reason promises a future dispatch instead of explaining single-handed work |
+| `mislabeled_stop` | a run is recorded as `stopped_by_user` while paths failed or no review exists |
+| `no_escalation` | the same judge has failed for two or more consecutive rounds without an escalation in between |
 | `bad_state` | the state file cannot be read; one broken run does not affect the others |
 
 Exit codes: `0` — nothing found; `10` — at least one alarm; `2` — the
