@@ -180,7 +180,7 @@ Offline tests and text scans can only verify the parts they cover. You still nee
 
 ## Working on it together
 
-This is a personal project I have gradually organized through use. I'm not a professional developer, so maintenance and replies may not always be timely. Issues, documentation improvements, tests, and better adapters are welcome. You are also welcome to fork it or create your own repository to improve and share it. Just retain the required notices under the MIT license. You do not need to ask me for separate permission.
+This is a personal project I have gradually organized through use. I'm not a professional developer, so maintenance and replies may not always be timely. Issues, documentation improvements, tests, and better adapters are welcome. You are also welcome to fork it or create your own repository to improve and share it. Just retain the required notices under the MITNC-1.1 license. You do not need to ask me for separate permission.
 
 If you make your own version, I would also like to know where you use it and what you have improved. When convenient, please send me the repository link so we can learn from each other. Letting me know is an invitation, not an extra condition on using or distributing the project.
 
@@ -188,4 +188,4 @@ Contact: [pyq3367@zoho.com](mailto:pyq3367@zoho.com). This is a project contact 
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MITNC-1.1 (MIT + No Capture License, SPDX: LicenseRef-MITNC-1.1). See [LICENSE](LICENSE). It grants MIT-style rights (commercial use included) except to AI labs and their affiliates that impose asymmetric research restrictions or asymmetric VIP gating. It is a source-available license, not OSI-approved open source, and it is not a non-commercial license.

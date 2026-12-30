@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.7 — 2026-12-31
+
+### Changed
+
+- License changed from MIT to **MITNC-1.1** (MIT + No Capture License, SPDX:
+  `LicenseRef-MITNC-1.1`). The text is the upstream `the-shop/mitnc` v1.1
+  license, with only the copyright line set to `enbanc contributors`. It is a
+  source-available license, not OSI-approved open source: commercial use
+  remains permitted for non-excluded parties, while AI labs and their
+  affiliates that impose asymmetric research restrictions or asymmetric VIP
+  gating lose the grant. `LICENSE`, `pyproject.toml`, `README.md`,
+  `README.en.md`, `SKILL.md`, `.github/CONTRIBUTING.md` and
+  `docs/003-operations.md` are updated accordingly.
+- No code or workflow behavior changes in this release.
+
 ## 0.2.6 — 2026-12-20
 
 A rule that is written in the guide but never shows up in the run state is a

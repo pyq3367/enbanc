@@ -5,7 +5,7 @@ display_name_en: enbanc
 description: 在用户输入 /enbanc 或合议：时，为文档、PPT、网页、报告及其他高价值产物组织多路执行、独立评审与返修。不依赖作者的模型网关、路径或凭据。
 description_zh: 为需要认真核对的交付物安排独立评审，保留证据与返修记录。
 description_en: Coordinate production, independent review, and revision for high-value work using the host's available models and tools.
-version: 0.2.6
+version: 0.2.7
 author: enbanc contributors
 agent_created: true
 ---
@@ -118,7 +118,7 @@ agent_created: true
 
 交付摘要包含文件位置、做了什么、验证方式、仍未验证的内容、评审与返修情况、同模型或工具降级情况。路径用项目相对路径，除非用户为本地访问明确需要绝对路径。只呈现本次交付物，不公开私人运行日志。
 
-本技能正文是流程约束，不是程序化安全门禁。Python 参考实现有部分状态与门禁检查，但仍存在边界；不得将流程执行等同于全面验证或隐私保证。分发包随附 `LICENSE`，复制或再分发时保留 MIT 许可声明。
+本技能正文是流程约束，不是程序化安全门禁。Python 参考实现有部分状态与门禁检查，但仍存在边界；不得将流程执行等同于全面验证或隐私保证。分发包随附 `LICENSE`，复制或再分发时保留 MITNC-1.1 许可声明（MIT + No Capture，LicenseRef-MITNC-1.1）。
 
 ## 保密与分享
 

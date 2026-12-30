@@ -40,4 +40,4 @@ the code that changed. Add or adjust a test when behaviour changes, and update
 
 ## License
 
-Contributions are accepted under the MIT license in `LICENSE`.
+Contributions are accepted under the MITNC-1.1 license in `LICENSE`.
