@@ -38,7 +38,7 @@ _PATTERNS = (
     ("auth", re.compile(r"\b401\b|\b403\b|unauthor|forbidden|invalid api key|api key", re.I)),
     ("not_found", re.compile(r"\b404\b|not found|no such model|is not available", re.I)),
     ("budget", re.compile(r"max turns|turn limit|turn budget|out of turns|轮次预算", re.I)),
-    ("timeout", re.compile(r"timeout|timed out|deadline|IDLE", re.I)),
+    ("timeout", re.compile(r"timeout|timed out|deadline|IDLE|超时|僵死", re.I)),
     ("network", re.compile(
         r"connection|connect|network|econn|socket|dns|proxy|getaddrinfo"
         r"|eaddrinuse|address already in use", re.I)),

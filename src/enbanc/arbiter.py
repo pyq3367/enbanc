@@ -81,10 +81,28 @@ def review(run: Run, entries: list[tuple[str, Path]], factory: ProviderFactory,
            verifiers: dict, criteria: list[str] | None = None,
            round_no: int | None = None,
            min_review_tokens: int = THIN_REVIEW_TOKENS,
-           require_usage: bool = False) -> dict:
+           require_usage: bool = False,
+           allow_same_judge: bool = False) -> dict:
     round_no = round_no or (int(run.state.get("rounds", 0)) + 1)
     criteria = criteria or []
     findings: list[Finding] = []
+
+    # Escalation gate (2026-12-31): the previous round flagged escalation_due
+    # and the judge index has not moved since. Re-submitting to the same judge
+    # is the exact loop the signal exists to stop, so refuse it here instead of
+    # relying on the caller to read the warning. Call escalate() first, or pass
+    # allow_same_judge=True to record an explicit exception.
+    last = (run.state.get("reviews") or [None])[-1]
+    if last and not allow_same_judge:
+        last_round = int(last.get("round") or 0)
+        idx = int(run.state.get("judge_index", 0))
+        if (round_no > last_round and last.get("escalation_due")
+                and int(last.get("judge_index", idx)) == idx):
+            raise ValueError(
+                "round %s set escalation_due for the same judge; review round %s was "
+                "refused. Call escalate() to move to a different judge first, or pass "
+                "allow_same_judge=True / --allow-same-judge to override explicitly."
+                % (last_round, round_no))
 
     # Reviewing nothing is how a run reaches delivery with an empty directory.
     # An empty or missing artifact set is refused before a judge is ever called.
@@ -172,6 +190,7 @@ def review(run: Run, entries: list[tuple[str, Path]], factory: ProviderFactory,
     record = {
         "round": round_no,
         "judge": getattr(judge, "name", "judge"),
+        "judge_index": int(run.state.get("judge_index", 0)),
         "verdict": final,
         "issues": merged,
         "usage": {"completion_tokens": tokens} if isinstance(tokens, int) else {"completion_tokens": None},

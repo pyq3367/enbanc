@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.2.8 — 2026-12-31
+
+### Fixed
+
+- **Escalation gate**: after a review round sets `escalation_due`, `review()`
+  now refuses to run the next round on the same judge while `judge_index` has
+  not moved (`ValueError`, CLI exit 9). Call `escalate()` first, or pass
+  `allow_same_judge=True` / `--allow-same-judge` to record an explicit
+  exception. Review records now include `judge_index`. (From the 2026-12-21 to
+  12-28 usage records: round 2 set the signal, round 3 went back to the same
+  judge and passed.)
+- **Failure classification**: Chinese timeout wording (超时 / 僵死) is now
+  classified as `timeout` instead of falling through to `unknown` /
+  `empty_output`.
+
+### Changed
+
+- **Sub-agent naming guidance** (`SKILL.md`): interface-visible, named child
+  agents only come from the host's native sub-agent channel; a CLI subprocess
+  dispatcher produces no interface cards. On WorkBuddy 5.14.2 a Chinese
+  `subagent_type` yields a Chinese card name (measured: `name: 摘要归纳-1`);
+  when the native tool no longer accepts a model field, do not pass one.
+
+### Tests
+
+- 2 new smoke tests (escalation gate, Chinese timeout classification).
+
 ## 0.2.7 — 2026-12-31
 
 ### Changed

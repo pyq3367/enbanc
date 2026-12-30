@@ -188,9 +188,14 @@ def cmd_review(a):
         print("no artifacts to review; run dispatch first", file=sys.stderr)
         return 1
     criteria = run.state.get("criteria") or []
-    record = review(run, entries, _factory(a), default_verifiers(), criteria, a.round,
-                    min_review_tokens=getattr(a, "min_review_tokens", 120),
-                    require_usage=bool(getattr(a, "require_usage", False)))
+    try:
+        record = review(run, entries, _factory(a), default_verifiers(), criteria, a.round,
+                        min_review_tokens=getattr(a, "min_review_tokens", 120),
+                        require_usage=bool(getattr(a, "require_usage", False)),
+                        allow_same_judge=bool(getattr(a, "allow_same_judge", False)))
+    except ValueError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 9
     print(f"round {record['round']}: {record['verdict']} ({len(record['issues'])} findings)")
     for i in record["issues"]:
         print(f"  [{i['severity']}/{i['type']}] {i['where']}: {i['detail'][:90]}")
@@ -383,6 +388,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="a verdict below this many completion tokens is not a review")
     p.add_argument("--require-usage", action="store_true", dest="require_usage",
                    help="treat a judge that reports no usage as an insufficient review")
+    p.add_argument("--allow-same-judge", action="store_true", dest="allow_same_judge",
+                   help="override the escalation gate: allow re-review after escalation_due "
+                        "without escalating first (recorded as an explicit exception)")
 
     p = add("escalate", cmd_escalate)
     p.add_argument("--run-id", required=True)

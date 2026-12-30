@@ -1022,3 +1022,35 @@ def test_native_artifact_newer_than_review_derives_as_review(tmp_path):
     _os.utime(art, (now - 100, now - 100))
     _os.utime(review_file, (now, now))
     assert Run.load("native-due", tmp_path).derive() != "review"
+
+
+def test_escalation_gate_refuses_rerun_until_escalate(tmp_path):
+    """After escalation_due, the same judge may not silently review round 3."""
+    run, art = _run_with_artifact(tmp_path, "gate2")
+    review(run, [("w", art)], lambda role: _AlwaysRevise(), default_verifiers(), [], round_no=1)
+    run = Run.load("gate2", tmp_path)
+    second = review(run, [("w", art)], lambda role: _AlwaysRevise(), default_verifiers(), [],
+                    round_no=2)
+    assert second["verdict"] != "pass" and second["escalation_due"] is True
+    run = Run.load("gate2", tmp_path)
+    try:
+        review(run, [("w", art)], lambda role: _AlwaysRevise(), default_verifiers(), [], round_no=3)
+        raise AssertionError("same-judge re-review after escalation_due was not refused")
+    except ValueError as e:
+        assert "escalation_due" in str(e)
+    run = Run.load("gate2", tmp_path)
+    rec = review(run, [("w", art)], lambda role: _AlwaysRevise(), default_verifiers(), [],
+                 round_no=3, allow_same_judge=True)
+    assert rec["round"] == 3 and rec["judge_index"] == 0
+    run = Run.load("gate2", tmp_path)
+    escalate(run, [{"name": "judge-1"}, {"name": "judge-2"}])
+    run = Run.load("gate2", tmp_path)
+    rec4 = review(run, [("w", art)], lambda role: _AlwaysRevise(), default_verifiers(), [],
+                  round_no=4)
+    assert rec4["judge_index"] == 1
+
+
+def test_chinese_timeout_text_is_timeout():
+    from enbanc.errors import classify_error
+    assert classify_error("超时且无产物") == "timeout"
+    assert classify_error("超时但落盘 2 个产物") == "timeout"
